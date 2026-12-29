@@ -73,8 +73,10 @@ A report refers to `ordinal: 1` and `ordinal: 2` in the supplied order.
 - No volume crossings below the root. Unknown volume/ACL metadata, malformed
   native results and detected path changes produce an incomplete result.
 - Path traversal uses directory descriptors, no-follow metadata queries,
-  native device/inode binding and repeated observed metadata checks.
-  It is not atomic, doesn't prevent later changes and cannot detect all races.
+  native device/inode binding and repeated observed metadata checks. For a
+  batch, a final metadata-only walk compares accepted private-path snapshots
+  after all explicit inputs have been checked. Volume policy is checked at
+  both ends of each path walk. It is not atomic, doesn't prevent later changes and cannot detect all races.
 - Any reported extended ACL metadata, including an apparently harmless deny
   entry, fails this strict policy. It does not establish who has access.
   Do not remove an ACL automatically based on this report.

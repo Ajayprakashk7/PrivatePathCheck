@@ -51,5 +51,11 @@ This comparison is not exhaustive and does not claim unique invention.
 
 The implementation uses a bounded Darwin attribute header requesting only
 device, file ID, returned attributes and extended-security reference metadata.
-It does not retrieve or print ACL principal entries. Source comparisons are
+The extended-security request is variable-length, but the supplied buffer
+ends before its variable data; it does not receive or print ACL principal
+entries. The [XNU packer](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/vfs/vfs_attrlist.c)
+explains the zero-length packed reference behavior when ACL data is absent
+or unsupported. This is why the tool also requires supported local APFS
+with advertised extended-security capability and explicitly bounds the
+meaning of a pass to the observed metadata interface. Source comparisons are
 for research; the implementation is original.

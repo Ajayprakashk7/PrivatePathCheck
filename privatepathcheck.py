@@ -13,8 +13,9 @@ MAX_FILES = 128
 MAX_PATH_BYTES = 1023
 MAX_COMPONENT_BYTES = 255
 
-# Darwin sys/attr.h and sys/mount.h. No file contents or ACL entries
-# are requested; only the fixed attrreference header and object identity.
+# Darwin sys/attr.h and sys/mount.h. EXT_SECURITY is a variable attribute;
+# the fixed-size buffer receives only its reference header and object
+# identity. No credential contents or ACL-entry payload are copied to us.
 RETURNED = 0x80000000
 EXT_SECURITY = 0x00400000
 DEVID = 0x00000002
@@ -276,7 +277,16 @@ def check_file(native, root, relative, uid):
             raise Fault("path-changed")
         recheck(fd, leaf, before)
         revalidate_chain(chain)
-        return None, (before.st_dev, before.st_ino)
+        place, depth = "root", 0
+        native.check_volume(checked[0][0])
+        place, depth = "file", len(relative)
+        recheck(fd, leaf, before)
+        revalidate_chain(chain)
+        # Retain only ephemeral metadata signatures, never a path name or
+        # contents, for the batch's final pass. Root and private directories
+        # precede the leaf. Outer ancestor policy is rechecked on every walk.
+        snapshot = tuple(signature(directory_info) for _, directory_info in checked)
+        return None, snapshot + (signature(before),)
     except Fault as exc:
         return {"code": exc.code, "component": place, "depth": depth,
                 "incomplete": exc.incomplete}, None
@@ -305,15 +315,35 @@ def audit(root, files, native=None):
                    "findings": [{"code": exc.code}]}
     findings = []
     seen = set()
+    observed = []
     for ordinal, parts in enumerate(paths, 1):
-        finding, object_id = check_file(native, root_parts, parts, os.getuid())
+        finding, snapshot = check_file(native, root_parts, parts, os.getuid())
         if finding is not None:
             findings.append(dict(ordinal=ordinal, **finding))
-        elif object_id in seen:
+        elif snapshot[-1][:2] in seen:
             findings.append({"ordinal": ordinal, "code": "duplicate-file-object",
                              "component": "file", "depth": len(parts), "incomplete": True})
         else:
-            seen.add(object_id)
+            seen.add(snapshot[-1][:2])
+            observed.append((ordinal, parts, snapshot))
+    # A stable path-local result may have become stale while a later path
+    # was being inspected. Repeat the same metadata-only walk and compare
+    # each accepted private-chain and leaf snapshot. This is bounded, not
+    # atomic: an object can still change after its own final observation.
+    for ordinal, parts, earlier in observed:
+        finding, current = check_file(native, root_parts, parts, os.getuid())
+        if finding is not None:
+            if not finding["incomplete"]:
+                finding = dict(finding, code="path-changed", incomplete=True)
+            findings.append(dict(ordinal=ordinal, **finding))
+        elif current != earlier:
+            changed = next((i for i, (a, b) in enumerate(zip(earlier, current))
+                            if a != b), 0)
+            component = ("root" if changed == 0 else "file" if changed == len(earlier)-1
+                         else "directory")
+            findings.append({"ordinal": ordinal, "code": "path-changed",
+                             "component": component, "depth": changed, "incomplete": True})
+    findings.sort(key=lambda item: item["ordinal"])
     code = 2 if any(f["incomplete"] for f in findings) else int(bool(findings))
     return code, {"schema_version": 1, "status": ("pass", "fail", "incomplete")[code],
                   "checked": len(paths), "findings": findings}

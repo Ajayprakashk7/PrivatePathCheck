@@ -6,8 +6,14 @@ access decision engine. It does not execute external commands, read files
 being checked, enumerate private roots, collect tokens, or modify anything.
 The demonstration and test suite alone create and modify synthetic fixtures.
 
-The native request is a bounded fixed-header metadata query, associated with
-the observed device/inode. It requests no ACL entry payload or file bytes.
+The native request includes the variable extended-security attribute and
+uses a bounded fixed-header buffer associated with the observed device/inode.
+Only the attribute reference (returned bits, offset and required length) is
+copied into this buffer, not ACL entries or file bytes. On supported APFS,
+a zero-length absent extended-security reference is accepted as observed
+absence; the interface does not independently encode every per-object
+unsupported-versus-absent condition. Native failures and other malformed or
+unavailable metadata are incomplete.
 Directory descriptors are opened only for traversal and metadata access.
 A supported local APFS root with the advertised extended ACL capability
 is required; ignored ownership, unknown metadata or volume crossings fail
@@ -21,8 +27,9 @@ must be trusted. The outer directory chain is checked for observed directory
 ownership, non-writeability by group/others and symlinks, but **outer ACLs
 are not evaluated**. The selected root is a trust boundary, not a sandbox.
 The checker does not validate actual content, network/backup copies, other
-processes, admin/root access or future state. Repeated descriptor metadata
-observations detect many inconsistencies, not every race. This is not an
+processes, admin/root access or future state. Repeated descriptor metadata observations, per-walk volume rechecks and a
+final batch recheck detect many inconsistencies, not every race. A path can
+still change after its own final observation. This is not an
 atomic audit, and filesystem calls can block; only provide trusted local
 paths. Supply no real secret values in command line arguments.
 

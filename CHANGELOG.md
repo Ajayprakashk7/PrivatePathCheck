@@ -9,3 +9,6 @@
   strict ownership/mode/link checks and observed path revalidation.
 - Redacted JSON and human reports, independent synthetic fixtures,
   installable CLI and prepared macOS regression CI.
+
+- Recheck successful private path metadata snapshots across batches and revalidate volume policy at the end of each walk.
+- Document bounded variable-attribute reference semantics and additional native ACL denial/alias and batch-race regressions.

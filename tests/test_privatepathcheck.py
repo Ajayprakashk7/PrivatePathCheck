@@ -65,6 +65,23 @@ class HeaderTests(unittest.TestCase):
             with self.subTest(root=root), self.assertRaises(ppc.Fault):
                 ppc.path_parts(root, absolute)
 
+    def test_component_depth_and_path_limits(self):
+        invalid=("x"*(ppc.MAX_COMPONENT_BYTES+1),
+                 "/".join(["x"]*(ppc.MAX_DEPTH+1)),
+                 "/".join(["x"*255]*5))
+        for path in invalid:
+            with self.subTest(path_length=len(path)), self.assertRaises(ppc.Fault):
+                ppc.path_parts(path,False)
+
+    def test_batch_and_combined_limits_before_native_io(self):
+        with patch("privatepathcheck.os.open",side_effect=AssertionError("unexpected open")):
+            code,report=ppc.audit("/synthetic",["x"+str(i) for i in range(ppc.MAX_FILES+1)])
+            self.assertEqual((code,report["findings"][0]["code"]),(2,"invalid-file-count"))
+            root="/"+"/".join(["r"*200]*4)
+            relative="/".join(["x"*200]*2)
+            code,report=ppc.audit(root,[relative])
+            self.assertEqual((code,report["findings"][0]["code"]),(2,"path-limit"))
+
 
 @unittest.skipUnless(sys.platform == "darwin" and os.uname().machine == "arm64" and os.getuid() != 0, "unprivileged macOS only")
 class NativeTests(unittest.TestCase):
@@ -241,6 +258,89 @@ class NativeTests(unittest.TestCase):
             return result
         with patch.object(backend, "acl", side_effect=replace_after_observation):
             self.audit("nested/fixture", expected=2, finding="path-changed", native=backend)
+
+    def test_stable_batch_does_not_open_or_read_either_leaf(self):
+        later=self.root/"later"
+        later.touch(mode=0o600)
+        first_before=self.file.stat()
+        later_before=later.stat()
+        actual_open=os.open
+        def dirs_only(path, flags, *args, **kwargs):
+            self.assertTrue(flags & os.O_DIRECTORY)
+            self.assertNotIn(path,(self.file.name,os.fsencode(self.file.name),
+                                   later.name,os.fsencode(later.name)))
+            return actual_open(path,flags,*args,**kwargs)
+        with patch("privatepathcheck.os.open",side_effect=dirs_only), \
+                patch("privatepathcheck.os.read",side_effect=AssertionError("content read")):
+            self.audit(self.file.name,later.name)
+        self.assertEqual(ppc.signature(first_before),ppc.signature(self.file.stat()))
+        self.assertEqual(ppc.signature(later_before),ppc.signature(later.stat()))
+        self.assertEqual(first_before.st_atime_ns,self.file.stat().st_atime_ns)
+        self.assertEqual(later_before.st_atime_ns,later.stat().st_atime_ns)
+
+    def test_earlier_file_policy_changed_while_later_file_checked(self):
+        later=self.root/"later"
+        later.touch(mode=0o600)
+        backend=ppc.Darwin()
+        actual=backend.acl
+        changed=False
+        def mutate(fd, name, expected):
+            nonlocal changed
+            result=actual(fd,name,expected)
+            if name==os.fsencode(later.name) and not changed:
+                changed=True
+                self.file.chmod(0o644)
+            return result
+        with patch.object(backend,"acl",side_effect=mutate):
+            report=self.audit(self.file.name,later.name,expected=2,
+                              finding="path-changed",native=backend)
+        self.assertTrue(any(f["ordinal"]==1 for f in report["findings"]))
+
+    def test_earlier_file_bytes_changed_without_mode_change_during_batch(self):
+        later=self.root/"later"
+        later.touch(mode=0o600)
+        backend=ppc.Darwin()
+        actual=backend.acl
+        changed=False
+        def mutate(fd, name, expected):
+            nonlocal changed
+            result=actual(fd,name,expected)
+            if name==os.fsencode(later.name) and not changed:
+                changed=True
+                self.file.write_bytes(b"new synthetic fixture")
+            return result
+        with patch.object(backend,"acl",side_effect=mutate):
+            report=self.audit(self.file.name,later.name,expected=2,
+                              finding="path-changed",native=backend)
+        self.assertTrue(any(f["ordinal"]==1 for f in report["findings"]))
+
+    def test_volume_policy_change_within_path_fails_closed(self):
+        backend=ppc.Darwin()
+        actual=backend.check_volume
+        observed=0
+        def volume(fd):
+            nonlocal observed
+            observed+=1
+            if observed>1:
+                raise ppc.Fault("unsupported-volume")
+            return actual(fd)
+        with patch.object(backend,"check_volume",side_effect=volume):
+            self.audit(expected=2,finding="unsupported-volume",native=backend)
+
+    def test_case_alias_duplicate_identity(self):
+        alias=self.file.name.upper()
+        if not (self.root/alias).exists():
+            self.skipTest("case-sensitive filesystem")
+        self.audit(self.file.name,alias,expected=2,finding="duplicate-file-object")
+
+    def test_acl_deny_readsecurity_never_passes(self):
+        self.chmod_acl(self.file,"everyone deny readsecurity")
+        try:
+            code,report=ppc.audit(str(self.root),[self.file.name])
+            self.assertIn(code,(1,2),report)
+            self.assertNotEqual(report["status"],"pass")
+        finally:
+            subprocess.run(["/bin/chmod","-N",str(self.file)],check=True,capture_output=True)
 
     def test_cli_redaction_and_codes(self):
         cmd = [sys.executable, "-B", str(BASE / "privatepathcheck.py"), "--root", str(self.root),
