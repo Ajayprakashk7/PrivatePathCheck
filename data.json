@@ -1,0 +1,39 @@
+{
+  "repo": "PrivatePathCheck",
+  "owner": "Ajayprakashk7",
+  "snapshot": "2026-12-30T07:54:00.455559+00:00",
+  "description": "macOS metadata-only strict private-file path and ACL policy checker; no credential-content reads.",
+  "stars": 0,
+  "forks": 0,
+  "branch": "main",
+  "pushed_at": "2026-12-29T19:39:28Z",
+  "release": "v0.1.0",
+  "release_date": "2026-12-29T19:39:28Z",
+  "commit": "fb16b37b42f5cfde4daf044f8eeecadee1da5dcd",
+  "cases": [
+    {
+      "label": "0600 + extended ACL",
+      "exit": 1,
+      "verdict": "Policy violation",
+      "subtitle": "File ordinal #1",
+      "rows": [
+        "File mode  0600",
+        "Extended ACL  present",
+        "Finding  file-acl-present"
+      ],
+      "command": "sh examples/demo.sh"
+    },
+    {
+      "label": "0600, strict fixture",
+      "exit": 0,
+      "verdict": "Policy pass",
+      "subtitle": "1 explicit path",
+      "rows": [
+        "File mode  0600",
+        "Extended ACL  none reported",
+        "Findings  none within scope"
+      ],
+      "command": "sh examples/demo.sh"
+    }
+  ]
+}
