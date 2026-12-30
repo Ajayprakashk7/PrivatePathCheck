@@ -10,6 +10,13 @@ function selectCase(index){
   get("result").dataset.exit=String(item.exit);
   set("exit","exit "+item.exit);set("verdict",item.verdict);set("subtitle",item.subtitle);
   const list=get("rows");list.replaceChildren(...item.rows.map(row=>{const el=document.createElement("li");el.textContent=row;return el;}));set("command",item.command);
+  const clean=index===1;
+  set("acl-title",clean?"None reported":"Present");
+  set("acl-note",clean?"Strict fixture passed":"Strict policy violation");
+  set("acl-status",clean?"No ACL finding":"file-acl-present");
+  set("privacy-explain",clean?"No extended ACL was reported. The strict fixture passed; this does not certify effective access.":"The extended ACL triggers the strict policy even when the file mode remains unchanged.");
+  get("privacy-visual").dataset.view=String(index);
+  if(window.gsap&&!matchMedia("(prefers-reduced-motion: reduce)").matches){gsap.fromTo(".acl-layer",{opacity:.4,y:6},{opacity:1,y:0,duration:.3,clearProps:"transform,opacity",overwrite:true});}
 }
 async function copyText(id){
   const text=get(id).textContent;
